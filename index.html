@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>iPhone WebMirror</title>
+<style>
+body{margin:0;background:#111216;color:#eee;font:16px system-ui;display:grid;place-items:center;height:100dvh}
+img{width:100vw;height:calc(100dvh - 116px);object-fit:contain}
+nav{position:fixed;top:8px;display:flex;gap:4px;padding:3px;background:#24262c;border:1px solid #393b42;border-radius:26px}
+button{color:white;background:none;border:0;border-radius:50%;width:40px;height:40px;display:grid;place-items:center;cursor:pointer}
+button:hover{background:#41434c}button[aria-pressed=true]{background:#98e6d3;color:#122428}button:disabled{opacity:.45}
+svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+[aria-pressed=true] .off,[aria-pressed=false] .on{display:none}
+output{position:fixed;bottom:15px;color:#ffdc98}p{text-align:center;padding:20px}
+</style>
+<nav aria-label="Mirror controls">
+<button id="sound" aria-pressed="false" title="Enable iPhone audio" aria-label="Enable iPhone audio"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3Z"/><path class="off" d="m16 10 5 5m0-5-5 5"/><path class="on" d="M16 8q4 4 0 8M19 5q6 7 0 14"/></svg></button>
+</nav>
+<p role="status">Connecting to your iPhone…</p>
+<img hidden alt="iPhone screen">
+<output></output>
+<script>
+const $ = s => document.querySelector(s)
+const image = $('img'), message = $('p'), note = $('output'), sound = $('#sound')
+function state(button, active, title){
+  button.setAttribute('aria-pressed',active)
+  button.setAttribute('aria-label',title)
+  button.title=title
+}
+async function audio(play){
+  note.textContent=''
+  try {
+    const response=await fetch(play?'sound':'mute',{method:'POST',keepalive:true})
+    if(!response.ok) note.textContent='No USB audio stream available. Try playing media on your iPhone.'
+  } catch { note.textContent='Audio connection lost.' }
+}
+sound.onclick=()=>audio(sound.getAttribute('aria-pressed')!=='true')
+async function refresh(){
+  let delay=700
+  try {
+    const response=await fetch('screen')
+    if(!response.ok) throw Error(await response.text() || 'Connecting…')
+    const frame=await response.blob()
+    const playing=response.headers.get('X-Sound')==='on'
+    state(sound,playing,playing?'Mute iPhone audio':'Enable iPhone audio')
+    URL.revokeObjectURL(image.src)
+    image.src=URL.createObjectURL(frame)
+    message.hidden=true
+    image.hidden=false
+    delay=32
+  } catch(error) {
+    image.hidden=true
+    message.hidden=false
+    message.textContent=error instanceof TypeError?'Connection lost. Reopen WebMirror.command.':error.message
+  } finally { setTimeout(refresh,delay) }
+}
+if(location.hostname==='127.0.0.1'){
+  refresh()
+  window.addEventListener('pagehide',()=>navigator.sendBeacon('mute'))
+}else{
+  $('nav').remove()
+  message.textContent='Open WebMirror.command to start mirroring.'
+}
+</script>
+</html>
