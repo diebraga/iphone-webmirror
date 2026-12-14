@@ -2,6 +2,8 @@
 
 View an iPhone screen in Chrome on a Mac over USB. Use the speaker button to enable or mute iPhone audio. No QuickTime window or webcam is required.
 
+<p align="center"><img src="webmirror.png" width="320" alt="iPhone lock screen mirrored at 09:41 in WebMirror"></p>
+ 
 ## Run locally
 
 1. Install Google Chrome and the Xcode Command Line Tools on macOS.
