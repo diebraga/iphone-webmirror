@@ -3,8 +3,10 @@
 <meta charset="utf-8">
 <title>iPhone WebMirror</title>
 <style>
+html[data-bubblegum-clean] :is(nav,output){display:none}
+html[data-bubblegum-clean] img{height:100dvh}
 body{margin:0;background:#111216;color:#eee;font:16px system-ui;display:grid;place-items:center;height:100dvh}
-img{width:100vw;height:calc(100dvh - 116px);object-fit:contain}
+img{width:100vw;height:calc(100dvh - 116px);object-fit:contain;object-position:center}
 nav{position:fixed;z-index:1;top:8px;display:flex;gap:4px;padding:3px;background:#24262c;border:1px solid #393b42;border-radius:26px}
 button{color:white;background:none;border:0;border-radius:24px;padding:0;width:44px;height:44px;display:grid;place-items:center;transition:background-color .3s,color .3s,box-shadow .3s;cursor:pointer}
 button:hover{background:#41434c}button[aria-pressed=true]{background:#98e6d3;color:#122428}button:disabled{opacity:.45}
@@ -16,12 +18,19 @@ output{position:fixed;bottom:15px;color:#ffdc98}p{text-align:center;padding:20px
   to { background-color:#53c7ba;box-shadow:0 0 15px #53c7ba66 }
 }
 @media (prefers-reduced-motion:no-preference) {
+  img{transition:object-position .25s ease-in-out}
   button[aria-pressed=true]{animation:breathe 1.6s ease-in-out infinite alternate}
 }
 @media (prefers-reduced-motion:reduce){button{transition:none}}
 </style>
 <nav aria-label="Mirror controls">
 <button id="sound" aria-pressed="false" title="Enable iPhone audio" aria-label="iPhone sound"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3Z"/><path class="off" d="m16 10 5 5m0-5-5 5"/><path class="on" d="M16 8q4 4 0 8M19 5q6 7 0 14"/></svg></button>
+<button id="align" type="button" aria-label="Align left" title="Align left">
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M3 5h18M3 15h18"/>
+    <path id="short-lines" d="M7 10h10M7 20h10"/>
+  </svg>
+</button>
 </nav>
 <p role="status">Connecting to your iPhone…</p>
 <img hidden alt="iPhone screen">
@@ -29,17 +38,81 @@ output{position:fixed;bottom:15px;color:#ffdc98}p{text-align:center;padding:20px
 <script>
 const $ = s => document.querySelector(s)
 const image = $('img'), message = $('p'), note = $('output'), sound = $('#sound')
+const align = $('#align')
+const positions = ['center', 'left', 'right']
+const preference = 'webmirror.align'
+let position = 0
+
+function renderAlignment(){
+  const current = positions[position]
+  const next = positions[(position + 1) % positions.length]
+  image.style.objectPosition = current + ' center'
+  $('#short-lines').setAttribute('transform', 'translate(' + [0,-4,4][position] + ' 0)')
+  align.title = 'Align ' + next + ' (current: ' + current + ')'
+  align.setAttribute('aria-label', align.title)
+}
+
+// localStorage is per port. A loopback cookie carries only the alignment
+// between launches when the helper picks a new port.
+try {
+  const saved = document.cookie.split('; ').find(item => item.startsWith(preference + '='))
+  position = Math.max(0, positions.indexOf(saved?.split('=')[1] ?? localStorage.getItem(preference)))
+} catch {}
+renderAlignment()
+align.onclick = () => {
+  position = (position + 1) % positions.length
+  renderAlignment()
+  try { localStorage.setItem(preference, positions[position]) } catch {}
+  if(location.hostname === '127.0.0.1'){
+    try { document.cookie = preference + '=' + positions[position] + '; Path=/; Max-Age=31536000; SameSite=Strict' } catch {}
+  }
+}
+
 function state(button, active, title){
   button.setAttribute('aria-pressed',active)
   button.setAttribute('aria-label','iPhone sound')
   button.title=title
 }
+let player
 async function audio(play){
+  const old=player
+  player=null
+  old?.close()
+  state(sound,false,'Enable iPhone audio')
   note.textContent=''
+  if(!play) return
+  const ctx=player=new AudioContext()
+  let after=0, next=0
   try {
-    const response=await fetch(play?'sound':'mute',{method:'POST',keepalive:true})
-    if(!response.ok) note.textContent='No USB audio stream available. Try playing media on your iPhone.'
-  } catch { note.textContent='Audio connection lost.' }
+    await ctx.resume()
+    while(ctx===player){
+      const response=await fetch('audio/'+after)
+      if(!response.ok) throw Error('No USB audio stream available. Play media on your iPhone and retry.')
+      const samples=new Int16Array(await response.arrayBuffer())
+      if(ctx!==player) return
+      after=Number(response.headers.get('X-Sequence'))
+      state(sound,true,'Mute iPhone audio')
+      if(samples.length){
+        const buffer=ctx.createBuffer(1,samples.length,48000)
+        const channel=buffer.getChannelData(0)
+        for(let i=0;i<samples.length;i++) channel[i]=samples[i]/32768
+        const src=ctx.createBufferSource()
+        src.buffer=buffer
+        src.connect(ctx.destination)
+        if(next<ctx.currentTime) next=ctx.currentTime+0.055
+        if(next<ctx.currentTime+0.25){
+          src.start(next)
+          next+=buffer.duration
+        }
+      }
+      await new Promise(resolve=>setTimeout(resolve,24))
+    }
+  } catch(error) {
+    if(player===ctx){
+      audio(false)
+      note.textContent=error.message
+    }
+  }
 }
 sound.onclick=()=>audio(sound.getAttribute('aria-pressed')!=='true')
 async function refresh(){
@@ -48,8 +121,6 @@ async function refresh(){
     const response=await fetch('screen')
     if(!response.ok) throw Error(await response.text() || 'Connecting…')
     const frame=await response.blob()
-    const playing=response.headers.get('X-Sound')==='on'
-    state(sound,playing,playing?'Mute iPhone audio':'Enable iPhone audio')
     URL.revokeObjectURL(image.src)
     image.src=URL.createObjectURL(frame)
     message.hidden=true
@@ -63,7 +134,9 @@ async function refresh(){
 }
 if(location.hostname==='127.0.0.1'){
   refresh()
-  window.addEventListener('pagehide',()=>navigator.sendBeacon('mute'))
+  window.addEventListener('pagehide',()=>audio(false))
+  // Browsers need a user gesture before playing sound: the first click anywhere turns it on.
+  document.addEventListener('click',e=>{ if(!e.target.closest('#sound')&&!player) audio(true) },{once:true})
 }else{
   sound.disabled=true
   message.textContent='Open WebMirror.command to start mirroring.'

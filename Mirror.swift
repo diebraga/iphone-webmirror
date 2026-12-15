@@ -12,10 +12,10 @@ func enableScreens() {
 }
 
 func screens() -> [AVCaptureDevice] {
-    AVCaptureDevice.devices(for: .muxed).filter { $0.isConnected && ($0.modelID.lowercased().contains("idisplay") || $0.modelID.lowercased().contains("ios") || $0.modelID.lowercased().contains("iphone") || $0.localizedName.lowercased().contains("iphone") || $0.transportType == 0x75736220) }
+    AVCaptureDevice.devices(for: .muxed).filter { $0.isConnected && ($0.localizedName == "diego_dev" || $0.modelID.lowercased().contains("ios") || $0.modelID.lowercased().contains("iphone") || $0.localizedName.lowercased().contains("iphone") || $0.transportType == 0x75736220) }
 }
 
-final class Mirror: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+final class Mirror: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
     let queue = DispatchQueue(label: "screen")
     let context = CIContext()
     var session: AVCaptureSession?
@@ -24,14 +24,16 @@ final class Mirror: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     func report(_ value: String) {
         if reported != value { print(value); reported = value }
     }
-    var audio: AVCaptureAudioPreviewOutput?
+    var audio: AVCaptureAudioDataOutput?
+    var packets: [(Int, Data)] = []
+    var sequence = 0
     var lastRequest = Date()
     var jpeg: Data?
     var last = Date.distantPast
 
     func connect() {
         if device?.isConnected == true && session?.isRunning == true { return }
-        audio?.volume = 0
+        packets.removeAll()
         audio = nil
         session?.stopRunning()
         session = nil
@@ -53,11 +55,15 @@ final class Mirror: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             guard capture.canAddOutput(output) else { return }
             capture.addOutput(output)
             // Only monitor the audio carried by the same USB device.
-            let preview = AVCaptureAudioPreviewOutput()
-            preview.volume = 0
-            if capture.canAddOutput(preview) {
-                capture.addOutput(preview)
-                audio = preview
+            let pcm = AVCaptureAudioDataOutput()
+            pcm.audioSettings = [AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1,
+                AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false,
+                AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false]
+            if capture.canAddOutput(pcm) {
+                capture.addOutput(pcm)
+                pcm.setSampleBufferDelegate(self, queue: queue)
+                audio = pcm
             }
             device = phone
             session = capture
@@ -66,6 +72,20 @@ final class Mirror: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
+        if output is AVCaptureAudioDataOutput {
+            guard output === audio, let block = CMSampleBufferGetDataBuffer(sample) else { return }
+            let count = CMBlockBufferGetDataLength(block)
+            guard count > 0, count % 2 == 0 else { return }
+            var data = Data(count: count)
+            let result = data.withUnsafeMutableBytes { bytes in
+                CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: count, destination: bytes.baseAddress!)
+            }
+            guard result == noErr else { return }
+            sequence += 1
+            packets.append((sequence, data))
+            while packets.count > 16 { packets.removeFirst() }
+            return
+        }
         guard Date().timeIntervalSince(last) > 0.035,
               let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
         let image = CIImage(cvPixelBuffer: buffer)
@@ -88,10 +108,16 @@ server.stateUpdateHandler = { state in
         print(url)
         fflush(stdout)
         if !CommandLine.arguments.contains("--test") {
-            let open = Process()
-            open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            open.arguments = ["-a", "Google Chrome", url]
-            try? open.run()
+            // Prefer Microsoft Edge; if it isn't installed, `open` fails and the default browser is used.
+            for arguments in [["-a", "Microsoft Edge", url], [url]] {
+                let open = Process()
+                open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                open.arguments = arguments
+                open.standardError = FileHandle.nullDevice
+                guard (try? open.run()) != nil else { continue }
+                open.waitUntilExit()
+                if open.terminationStatus == 0 { break }
+            }
         }
     }
 }
@@ -106,11 +132,15 @@ server.newConnectionHandler = { client in
         if request.hasPrefix("GET " + path + " HTTP/") {
             body = page
             status = "200 OK"
-        } else if request.hasPrefix("POST " + path + "mute HTTP/") || request.hasPrefix("POST " + path + "sound HTTP/") {
-            let play = request.hasPrefix("POST " + path + "sound HTTP/")
-            if !play || mirror.audio?.connection(with: .audio)?.isActive == true {
-                mirror.audio?.volume = play ? 1 : 0
-                status = "204 No Content"
+        } else if request.hasPrefix("GET " + path + "audio/") {
+            type = "application/octet-stream"
+            let tail = request.dropFirst(("GET " + path + "audio/").count)
+            if let after = Int(tail.prefix(while: { $0.isNumber })),
+               mirror.audio?.connection(with: .audio)?.isActive == true {
+                for (id, packet) in mirror.packets where id > after && (after != 0 || id == mirror.sequence) {
+                    body.append(packet)
+                }
+                status = "200 OK"
             } else { status = "503 No Audio" }
         } else if request.hasPrefix("GET " + path + "screen HTTP/") {
             type = "image/jpeg"
@@ -123,15 +153,23 @@ server.newConnectionHandler = { client in
                 body = Data(mirror.reported.utf8)
             }
         }
-        let sound = (mirror.audio?.volume ?? 0) > 0 ? "on" : "off"
-        let header = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nX-Sound: \(sound)\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: frame-ancestors 'none'\r\nConnection: close\r\n\r\n"
+        let header = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nX-Sequence: \(mirror.sequence)\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: frame-ancestors 'none'\r\nConnection: close\r\n\r\n"
         client.send(content: Data(header.utf8) + body, completion: .contentProcessed { _ in client.cancel() })
     }
 }
 server.start(queue: .main)
 enableScreens()
 Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in mirror.queue.async {
-    if Date().timeIntervalSince(mirror.lastRequest) > 8 { mirror.audio?.volume = 0 }
-    mirror.connect()
+    // iOS routes its audio to the Mac while the capture is open, so close it once the page is gone.
+    if Date().timeIntervalSince(mirror.lastRequest) > 8 {
+        if mirror.session != nil {
+            mirror.session?.stopRunning()
+            mirror.session = nil
+            mirror.audio = nil
+            mirror.jpeg = nil
+            mirror.packets.removeAll()
+            mirror.report("Page closed. Capture paused, iPhone audio is back on the phone.")
+        }
+    } else { mirror.connect() }
 } }
 RunLoop.main.run()

@@ -1,6 +1,6 @@
 # iPhone WebMirror
 
-Mirror your iPhone screen in Chrome on a Mac using a USB cable. Use your iPhone as usual while you present an app, walk through a tutorial, or share the Chrome window in a call. You can play iPhone audio through the Mac’s selected audio output.
+Mirror your iPhone screen in your browser on a Mac using a USB cable. Use your iPhone as usual while you present an app, walk through a tutorial, or share the browser window in a call. You can play iPhone audio through the Mac’s selected audio output.
 
 **[Download the ZIP](https://github.com/diebraga/iphone-webmirror/archive/refs/heads/main.zip)** · [Quick start](#quick-start) · [Sound](#sound) · [Troubleshooting](#troubleshooting)
 
@@ -8,24 +8,24 @@ Mirror your iPhone screen in Chrome on a Mac using a USB cable. Use your iPhone 
 
 ## Quick start
 
-You’ll need a Mac with Google Chrome, an iPhone, and a USB cable that supports data transfer. WebMirror runs locally. It doesn’t require QuickTime, a webcam, or an app on your iPhone.
+You’ll need a Mac with Microsoft Edge (or another browser), an iPhone, and a USB cable that supports data transfer. WebMirror runs locally. It doesn’t require QuickTime, a webcam, or an app on your iPhone.
 
 1. **Prepare your Mac.** Open Terminal and run `swiftc --version`. If Swift is missing, run `xcode-select --install` and finish the installation before continuing.
-2. **Get the files.** Download and unzip the project. Keep `Demarrer.command`, `Mirror.swift`, and `index.html` in the same folder.
+2. **Get the files.** Download and unzip the project. Keep `WebMirror.command`, `Mirror.swift`, and `index.html` in the same folder.
 3. **Connect your iPhone.** Plug it into the Mac and unlock it. If prompted, confirm that you trust this Mac on your iPhone.
-4. **Launch WebMirror.** In Terminal, type `zsh` followed by a space, drag `Demarrer.command` from Finder into Terminal, then press Return. If Terminal is already in the project folder, run the command below.
+4. **Launch WebMirror.** In Terminal, type `zsh` followed by a space, drag `WebMirror.command` from Finder into Terminal, then press Return. If Terminal is already in the project folder, run the command below.
 
 ```sh
-zsh Demarrer.command
+zsh WebMirror.command
 ```
 
-The launcher compiles the Swift helper on first use and opens a new Chrome tab. Keep Terminal open. Swipe on your iPhone to check that the picture updates. Your Mac displays the screen. Taps, swipes, and typing still happen on the phone.
+The launcher compiles the Swift helper on first use and opens a new tab in Microsoft Edge. If Edge isn’t installed, it uses your default browser. Keep Terminal open. Swipe on your iPhone to check that the picture updates. Your Mac displays the screen. Taps, swipes, and typing still happen on the phone.
 
-**To stop mirroring**, press **Control-C** in the Terminal window running WebMirror. Closing the Chrome tab alone leaves the capture process running.
+**To stop mirroring**, press **Control-C** in the Terminal window running WebMirror. If you close the browser tab, the helper pauses the capture after about 8 seconds and iPhone audio plays on the phone again. Reopen the address printed in Terminal to resume.
 
 ## Sound
 
-Audio starts muted. Click the speaker above the mirrored screen or focus it with **Tab** and press **Space**.
+While the WebMirror page is open, iOS sends iPhone audio to the Mac, so the phone stays silent. The browser needs one click before it can play sound: click anywhere on the page, or click the speaker above the mirrored screen (or focus it with **Tab** and press **Space**). When the page is closed, the sound returns to the iPhone.
 
 | Speaker icon | Meaning |
 | --- | --- |
@@ -47,6 +47,6 @@ The turquoise icon pulses unless reduced motion is enabled. It shows the playbac
 
 ## How it works
 
-The Swift helper reads the USB screen feed and serves the latest frame to Chrome at a random address on `127.0.0.1`. The helper plays audio directly on the Mac. Hosting the HTML on a public website alone can’t provide USB mirroring.
+The Swift helper reads the USB screen feed and serves the latest frame to the browser at a random address on `127.0.0.1`. The helper plays audio directly on the Mac. Hosting the HTML on a public website alone can’t provide USB mirroring.
 
-WebMirror keeps the latest frame in memory and doesn’t save a recording. Keep the session URL private. If you share your Chrome window, viewers can see notifications and anything else that appears on your iPhone.
+WebMirror keeps the latest frame in memory and doesn’t save a recording. Keep the session URL private. If you share your browser window, viewers can see notifications and anything else that appears on your iPhone.
